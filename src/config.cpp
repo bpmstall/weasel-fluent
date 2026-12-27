@@ -120,8 +120,6 @@ void AppConfig::load(const QString& path) {
         m_switchKey = obj.value(QStringLiteral("switch_key")).toString(m_switchKey);
     if (obj.contains(QStringLiteral("page_keys")))
         m_pageKeys = obj.value(QStringLiteral("page_keys")).toString(m_pageKeys);
-    if (obj.contains(QStringLiteral("schema")))
-        m_schema = obj.value(QStringLiteral("schema")).toString(m_schema);
     if (obj.contains(QStringLiteral("cjk_spacing")))
         m_cjkSpacing = obj.value(QStringLiteral("cjk_spacing")).toBool(m_cjkSpacing);
 }
@@ -147,7 +145,6 @@ bool AppConfig::save(const QString& path) const {
     obj[QStringLiteral("font_family")] = m_fontFamily;
     obj[QStringLiteral("switch_key")] = m_switchKey;
     obj[QStringLiteral("page_keys")] = m_pageKeys;
-    obj[QStringLiteral("schema")] = m_schema;
     obj[QStringLiteral("cjk_spacing")] = m_cjkSpacing;
 
     QJsonDocument doc(obj);
@@ -369,14 +366,6 @@ void AppConfig::setSwitchKey(const QString& v) {
 void AppConfig::setPageKeys(const QString& v) {
     if (m_pageKeys != v) {
         m_pageKeys = v;
-        save();
-        emit configChanged();
-    }
-}
-
-void AppConfig::setSchema(const QString& v) {
-    if (m_schema != v) {
-        m_schema = v;
         save();
         emit configChanged();
     }

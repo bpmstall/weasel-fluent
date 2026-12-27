@@ -1,6 +1,9 @@
 #include <QApplication>
 #include <QCommandLineParser>
-#include <QProcess>
+#include <QWinEventNotifier>
+#include "test_profile.h"
+#include <QDir>
+#include <memory>
 #include <QScreen>
 #include <QThread>
 #include <QDebug>
@@ -30,6 +33,7 @@
 #include "extension_panel_window.h"
 #include "input_hook.h"
 #include "ipc_server.h"
+#include "weasel_session.h"
 #include <QSystemTrayIcon>
 #include <QMenu>
 #include <QAction>
@@ -50,7 +54,10 @@ int runVerificationSuite() {
         std::cout << "  -> Resolved Candidate Font: " << fi.family().toUtf8().constData()
                   << " (weight: " << fi.weight() << ")\n";
     }
+    TestProfile sandbox;
+    if (!sandbox.isValid()) return 1;
     auto& cfg = AppConfig::instance();
+    cfg.load(sandbox.filePath("test.json"));
     cfg.setOrientation(QStringLiteral("horizontal"));
     cfg.setPageSize(5);
     cfg.setFontSize(12);
@@ -83,7 +90,10 @@ int runVerificationSuite() {
     // 2. Verify RimeEngine
     std::cout << "[TEST 2] Testing RimeEngine input & candidate navigation...\n";
     RimeEngine engine;
-    engine.initialize();
+    if (!engine.initialize({}, {}, sandbox.path())) {
+        qCritical() << engine.errorString();
+        return 1;
+    }
 
     engine.processChar('n');
     engine.processChar('i');
@@ -199,7 +209,7 @@ int runVerificationSuite() {
         return 1;
     }
     std::cout << "  -> Vertical Candidate size: " << vertImg.width() << "x" << vertImg.height() << "\n";
-    vertImg.save(QStringLiteral("C:/Users/zheng/.gemini/antigravity/brain/6e0b27be-bcc5-4176-a743-2b4e04662dc0/cand_vertical.png"));
+    vertImg.save(QStringLiteral("cand_vertical.png"));
     cfg.setOrientation(QStringLiteral("horizontal")); // restore
     candWin.updateUiState(st);
     std::cout << "  -> PASS: CandidateWindow vertical orientation verified.\n";
@@ -307,15 +317,15 @@ int runVerificationSuite() {
                   << panelPreviewSnippets.width() << "x" << panelPreviewSnippets.height() << "\n";
         return 1;
     }
-    panelPreviewSnippets.save(QStringLiteral("C:/Users/zheng/.gemini/antigravity/brain/6e0b27be-bcc5-4176-a743-2b4e04662dc0/cand_extension_snippets.png"));
+    panelPreviewSnippets.save(QStringLiteral("cand_extension_snippets.png"));
 
     extPanel->setCategory(ExtensionPanelWindow::Category::Tools);
     QImage panelPreviewTools = extPanel->renderPreviewImage(1.0);
-    panelPreviewTools.save(QStringLiteral("C:/Users/zheng/.gemini/antigravity/brain/6e0b27be-bcc5-4176-a743-2b4e04662dc0/cand_extension_tools.png"));
+    panelPreviewTools.save(QStringLiteral("cand_extension_tools.png"));
 
     extPanel->setCategory(ExtensionPanelWindow::Category::Modes);
     QImage panelPreviewModes = extPanel->renderPreviewImage(1.0);
-    panelPreviewModes.save(QStringLiteral("C:/Users/zheng/.gemini/antigravity/brain/6e0b27be-bcc5-4176-a743-2b4e04662dc0/cand_extension_modes.png"));
+    panelPreviewModes.save(QStringLiteral("cand_extension_modes.png"));
 
     // Verify generators
     QString pwd = ExtensionPanelWindow::generateRandomPassword(16);
@@ -363,7 +373,7 @@ int runVerificationSuite() {
                   << ", expected height: " << candWin.height() << "\n";
         return 1;
     }
-    expPreview.save(QStringLiteral("C:/Users/zheng/.gemini/antigravity/brain/6e0b27be-bcc5-4176-a743-2b4e04662dc0/cand_matrix_expanded.png"));
+    expPreview.save(QStringLiteral("cand_matrix_expanded.png"));
     candWin.toggleExpanded(); // Restore collapsed state
     if (candWin.isExpanded()) {
         std::cerr << "FAIL: CandidateWindow failed to collapse back!\n";
@@ -384,7 +394,7 @@ int runVerificationSuite() {
     candWin.setPreviewState(singleRowState);
     candWin.toggleExpanded();
     QImage singleRowPreview = candWin.renderPreviewImage(1.0);
-    singleRowPreview.save(QStringLiteral("C:/Users/zheng/.gemini/antigravity/brain/6e0b27be-bcc5-4176-a743-2b4e04662dc0/cand_matrix_expanded_1row.png"));
+    singleRowPreview.save(QStringLiteral("cand_matrix_expanded_1row.png"));
     candWin.toggleExpanded();
     std::cout << "  -> PASS: 5-candidate 1-row dynamic expansion ("
               << singleRowPreview.width() << "x" << singleRowPreview.height() << ") verified.\n";
@@ -400,8 +410,9 @@ int runBenchmarkSuite() {
     std::cout << "      Phase 1: Functional Correctness & Pipeline Audit      \n";
     std::cout << "============================================================\n";
 
+    TestProfile sandbox;
     RimeEngine engine;
-    engine.initialize();
+    if (!sandbox.isValid() || !engine.initialize({}, {}, sandbox.path())) return 1;
 
     std::vector<std::pair<std::string, std::string>> test_inputs = {
         {"nihao", "你好"},
@@ -679,7 +690,24 @@ int main(int argc, char* argv[]) {
                                   QStringLiteral("Enable legacy global WH_KEYBOARD_LL hook mode (default is pure TSF IPC)"));
     parser.addOption(hookOption);
 
+    QCommandLineOption stopOption("stop", "Stop the running service in this session");
+    parser.addOption(stopOption);
     parser.process(app);
+
+    constexpr auto stopName = L"Local\\WeaselFluent.Stop.v2";
+    constexpr auto settingsName = L"Local\\WeaselFluent.Settings.v2";
+    if (parser.isSet(stopOption) || parser.isSet(settingsOption)) {
+        const bool stop = parser.isSet(stopOption);
+        HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, stop ? stopName : settingsName);
+        if (!event) {
+            if (stop && GetLastError() == ERROR_FILE_NOT_FOUND) return 0;
+            qCritical() << "Start Weasel Fluent first.";
+            return 2;
+        }
+        const bool sent = SetEvent(event);
+        CloseHandle(event);
+        return sent ? 0 : 2;
+    }
 
     if (parser.isSet(themeOption)) {
         QString tm = parser.value(themeOption).toLower();
@@ -698,8 +726,28 @@ int main(int argc, char* argv[]) {
         return runBenchmarkSuite();
     }
 
+    struct ScopedHandle {
+        HANDLE value;
+        ~ScopedHandle() { if (value) CloseHandle(value); }
+    };
+    const bool service = !parser.isSet(demoOption) && !parser.isSet(captureOption);
+    ScopedHandle single{service ? CreateMutexW(nullptr, FALSE, L"Local\\WeaselFluent.Service.v2") : nullptr};
+    if (service && (!single.value || GetLastError() == ERROR_ALREADY_EXISTS)) {
+        qCritical() << "Another Weasel Fluent instance is running or inaccessible.";
+        return 3;
+    }
+    WeaselSession session;
     RimeEngine engine;
-    engine.initialize();
+    if (!service) engine.setDemoMode(true);
+    if (service) {
+        if (!session.suspendOfficial()) return 4;
+        if (!engine.initialize()) {
+            qCritical() << "Rime initialization failed:" << engine.errorString();
+            return 5;
+        }
+        qInfo() << "Rime user directory:" << engine.userDirectory()
+                << "Active schema:" << engine.currentSchema();
+    }
 
     if (parser.isSet(captureOption)) {
         std::cout << "[CAPTURE] Capturing CandidateWindow and SettingsWindow screenshots...\n";
@@ -847,21 +895,16 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    if (parser.isSet(settingsOption)) {
-        SettingsWindow settingsWin(&engine);
-        settingsWin.show();
-        return app.exec();
-    }
-
     CandidateWindow candWin(&engine);
-
-    // Completely decoupled via separate process invocation:
-    // Settings center edits config.json, which is watched by QFileSystemWatcher
-    // in the candidate window process to reload changes on-the-fly.
-    QObject::connect(&candWin, &CandidateWindow::openSettingsRequested, []() {
-        QProcess::startDetached(QCoreApplication::applicationFilePath(),
-                                QStringList() << QStringLiteral("--settings"));
-    });
+    // One librime session owns the user database. Settings operate on it directly.
+    std::unique_ptr<SettingsWindow> settings;
+    auto showSettings = [&]() {
+        if (!settings) settings = std::make_unique<SettingsWindow>(&engine);
+        settings->showNormal();
+        settings->raise();
+        settings->activateWindow();
+    };
+    QObject::connect(&candWin, &CandidateWindow::openSettingsRequested, &app, showSettings);
 
     if (parser.isSet(demoOption)) {
         // Default simulation demonstration: input "nihao" so candidate window shows immediately
@@ -875,30 +918,32 @@ int main(int argc, char* argv[]) {
         return app.exec();
     }
 
-    // Single-instance guard for background service
-    HANDLE hSingleMutex = CreateMutexW(nullptr, FALSE, L"WeaselFluentSingleInstanceMutex");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        std::cerr << "[INFO] Weasel-Fluent service is already running. Exiting duplicate instance.\n";
-        if (hSingleMutex) CloseHandle(hSingleMutex);
-        return 0;
-    }
+    app.setQuitOnLastWindowClosed(false);
+    ScopedHandle stopEvent{CreateEventW(nullptr, FALSE, FALSE, stopName)};
+    ScopedHandle settingsEvent{CreateEventW(nullptr, FALSE, FALSE, settingsName)};
+    if (!stopEvent.value || !settingsEvent.value) return 6;
+    QWinEventNotifier stopNotifier(stopEvent.value);
+    QWinEventNotifier settingsNotifier(settingsEvent.value);
+    QObject::connect(&stopNotifier, &QWinEventNotifier::activated, &app, &QCoreApplication::quit);
+    QObject::connect(&settingsNotifier, &QWinEventNotifier::activated, &app, showSettings);
 
-    // 1. Native TSF IPC Server (High-precision caret tracking and system IME pipeline)
+    QObject::connect(&engine, &RimeEngine::schemaChanged, &app, [&engine]() {
+        if (!engine.isLoaded()) {
+            qCritical() << "Rime session lost:" << engine.errorString();
+            QCoreApplication::exit(5);
+        }
+    });
     IpcServer ipcServer(&engine, &candWin);
-    bool ipcOk = ipcServer.start();
-    if (ipcOk) {
-        std::cout << "[SERVICE] Weasel-Fluent TSF Native IPC Server active (Named Pipe: " << "\\\\.\\pipe\\WeaselFluentNamedPipe" << ").\n";
-    }
-
-    // 2. Global Keyboard Hook as optional fallback (only if --hook passed)
     if (parser.isSet(hookOption)) {
         InputHook& hook = InputHook::instance();
         hook.setEngine(&engine);
         hook.setCandidateWindow(&candWin);
-        if (hook.install()) {
-            std::cout << "[SERVICE] Rime-Fluent Global Input Hook active.\n";
-        } else {
-            std::cerr << "[WARNING] Failed to install global keyboard hook.\n";
+        if (!hook.install()) return 7;
+    } else {
+        if (!ipcServer.start()) return 8;
+        if (!session.activate()) {
+            qCritical() << "Failed to activate the Fluent TSF profile. Run install_and_run.bat.";
+            return 9;
         }
     }
 
@@ -922,7 +967,7 @@ int main(int argc, char* argv[]) {
         return QIcon(trayPix);
     };
 
-    QSystemTrayIcon tray(createTrayIcon(true), &app);
+    QSystemTrayIcon tray(createTrayIcon(!engine.isAsciiMode()), &app);
     QMenu trayMenu;
     QAction* actMode = trayMenu.addAction(QStringLiteral("中/英模式切换 (Shift)"), [&engine]() {
         engine.setAsciiMode(!engine.isAsciiMode());
@@ -931,10 +976,7 @@ int main(int argc, char* argv[]) {
     trayMenu.addAction(QStringLiteral("重新部署 (Deploy)"), [&engine]() {
         engine.deploy();
     });
-    trayMenu.addAction(QStringLiteral("输入法设置 (Settings)"), []() {
-        QProcess::startDetached(QCoreApplication::applicationFilePath(),
-                                QStringList() << QStringLiteral("--settings"));
-    });
+    trayMenu.addAction(QStringLiteral("输入法设置 (Settings)"), showSettings);
     trayMenu.addSeparator();
     trayMenu.addAction(QStringLiteral("退出 (Exit)"), [&app]() {
         app.quit();
@@ -953,5 +995,8 @@ int main(int argc, char* argv[]) {
                                    : QStringLiteral("中/英模式切换 (Shift) [当前: 英文]"));
     });
 
+    const auto readyName = L"Local\\WeaselFluent.Ready." + std::to_wstring(GetCurrentProcessId());
+    ScopedHandle ready{CreateEventW(nullptr, TRUE, TRUE, readyName.c_str())};
+    if (!ready.value) return 10;
     return app.exec();
 }

@@ -1,5 +1,5 @@
 set_project("weasel-fluent-cpp-qt")
-set_version("1.0.0")
+set_version("1.1.0")
 
 set_languages("cxx17")
 add_rules("mode.debug", "mode.release")
@@ -57,7 +57,7 @@ target("weasel-fluent-cpp-qt")
     if is_plat("windows") then
         add_cxflags("/utf-8", "/FS", "/MP", {tools = {"cl", "clang_cl"}})
         add_ldflags("/SUBSYSTEM:CONSOLE", {force = true})
-        add_syslinks("User32", "Gdi32", "Dwmapi", "Winmm", "Psapi", "Advapi32")
+        add_syslinks("User32", "Gdi32", "Dwmapi", "Winmm", "Psapi", "Advapi32", "Ole32", "Uuid")
     end
 
     add_includedirs("src")
@@ -81,23 +81,10 @@ target("weasel-fluent-cpp-qt")
         end
     end)
 
-    after_build(function (target)
-        local targetfile = target:targetfile()
-        if os.isfile(targetfile) and os.isdir("build/Release") then
-            os.cp(targetfile, "build/Release/weasel-fluent-cpp-qt.exe")
-        end
-        if os.isfile(targetfile) and os.isdir("dist/weasel-fluent") then
-            local dst = "dist/weasel-fluent/weasel-fluent-cpp-qt.exe"
-            local old = "dist/weasel-fluent/weasel-fluent-cpp-qt.exe.old"
-            os.tryrm(old)
-            os.trymv(dst, old)
-            os.trycp(targetfile, dst)
-        end
-    end)
-
 -- Target: weasel-fluent-tsf (Windows TSF COM TIP DLL)
 target("weasel-fluent-tsf")
     set_kind("shared")
+    set_runtimes("MT")
     set_languages("cxx17")
     add_defines("UNICODE", "_UNICODE", "WEASEL_TSF_EXPORTS")
     if is_plat("windows") then
@@ -107,17 +94,12 @@ target("weasel-fluent-tsf")
     add_files("tsf/*.cpp")
     add_files("tsf/weasel_tsf.def")
 
-    after_build(function (target)
-        local targetfile = target:targetfile()
-        if os.isfile(targetfile) and os.isdir("build/Release") then
-            os.trycp(targetfile, "build/Release/weasel-fluent-tsf.dll")
-        end
-        if os.isfile(targetfile) and os.isdir("dist/weasel-fluent") then
-            local dst = "dist/weasel-fluent/weasel-fluent-tsf.dll"
-            local old = "dist/weasel-fluent/weasel-fluent-tsf.dll.old"
-            os.tryrm(old)
-            os.trymv(dst, old)
-            os.trycp(targetfile, dst)
-        end
-    end)
-
+target("rime-integration")
+    set_default(false)
+    set_kind("binary")
+    add_rules("qt.console")
+    add_frameworks("QtCore")
+    add_defines("UNICODE", "_UNICODE")
+    add_cxflags("/utf-8", "/FS", {tools = {"cl", "clang_cl"}})
+    add_includedirs("src")
+    add_files("tests/rime_integration.cpp", "src/rime_engine.cpp", "src/rime_engine.h", "src/rime_paths.cpp")

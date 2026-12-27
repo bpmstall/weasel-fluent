@@ -6,11 +6,39 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011%20x64-0078D7.svg)](https://www.microsoft.com/windows)
 [![License](https://img.shields.io/badge/License-MIT-brightgreen.svg)](LICENSE)
 
-基于 **C++17** 与 **Qt6 / Fluent-Qt** 深度构建的全新 Windows 11 Fluent 2 / WinUI 3 风格现代输入法前端与独立服务。
+Weasel Fluent 是面向 Windows 11 x64 的 Rime 输入法前端。它通过 Windows 文本服务框架（TSF）提供独立的「小狼毫 (Fluent)」输入法，支持横排、竖排、展开候选和托盘设置。
 
-深度挂接 Librime 64 位核心引擎（`rime.dll`）与全套雾凇拼音词库（`rime-ice`），彻底解决原版小狼毫界面老旧、高分屏模糊、容易假死与无法自适应 Win11 原生亚克力磨砂质感的历史痛点。
+## 安装与切换
 
----
+1. 从 [Releases](https://github.com/bpmstall/weasel-fluent/releases) 下载 v1.1.0 的 Windows x64 ZIP，完整解压到一个新文件夹。升级前先退出旧版 Fluent，保留原版小狼毫。不要直接覆盖 v1.0.0 目录。
+2. 在日常使用的 Windows 账户下双击 `install_and_run.bat`。首次安装会请求 UAC 授权，将 x64 TSF 组件注册到 `Program Files\WeaselFluent`。只在系统弹窗中授权，避免以其他账户启动整个输入法。
+3. 等待首次部署完成。看到就绪提示后，在记事本中按 **Win + 空格**，确认选中「小狼毫 (Fluent)」。用托盘菜单或 `settings.bat` 打开「词库与维护」，核对方案与用户目录。
+4. 下次登录后再次运行 `install_and_run.bat`。本版本不修改系统默认输入法、登录启动项或官方小狼毫的 COM 注册。
+
+**停止与恢复**　使用托盘「退出」或 `stop.bat`。若 Fluent 在启动时暂停了本会话中的官方服务，正常退出或启动失败时会尝试重启它。若之前的键盘仍可用且你没有手动切换，Fluent 会尝试切回原键盘。完全卸载请运行 `uninstall_restore.bat`，该操作会注销本机的 Fluent 组件。若有应用仍占用 DLL，请注销 Windows 后再清理残留文件。多用户电脑请先确认其他用户已退出 Fluent。
+
+## 方案和数据
+
+- [#1](https://github.com/bpmstall/weasel-fluent/issues/1) 涉及的 v1.0.0 优先使用压缩包里的 `user_dicts`。v1.1.0 改为读取 `HKCU\Software\Rime\Weasel\RimeUserDir`。未设置时使用 `%APPDATA%\Rime`。自定义目录不可用时会报错。请检查盘符和目录权限。
+- 方案列表和当前方案取自 librime 的实际会话。设置中心和候选菜单共用该会话。安装新方案后，请在「词库与维护」中重新部署。Fluent 与官方小狼毫使用同一份数据，请先备份，不要同时运行两个服务写入用户词库。
+- 包内只含基础共享数据。需要雾凇拼音等方案时请先在自己的 Rime 目录部署。只在 v1.0.0 的 `user_dicts` 中改过配置的用户，请备份后手动合并需要的方案，不要覆盖整个用户目录。
+
+## 排查启动失败
+
+| 现象或退出码 | 处理方式 |
+| --- | --- |
+| 缺少 DLL 或数据文件 | 解压完整 ZIP。可用下方只读检查核对文件 |
+| 注册失败或已有不同版本 | 检查 UAC 授权，先从旧版目录卸载 Fluent。旧的实验版若有同名注册，脚本会停止，避免覆盖 |
+| 4 | 未能确认或正常退出官方服务。先从原版托盘退出再重试 |
+| 5 | 检查用户目录和已部署方案。未加载有效方案时，服务不会使用模拟候选 |
+| 8 / 9 | 通信管道或 TSF 激活失败。确认系统启用了中文（简体，中国）并使用 64 位应用，查看提示中的启动日志 |
+| 异常退出后无法使用原版 | 从原版小狼毫安装目录运行 `start_service.bat`，再按 Win + 空格选回原版 |
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\service.ps1 -Action Check
+```
+
+仅提供 x64 TSF 组件。32 位应用及受策略限制的桌面环境尚未验证。报告问题时请提供 Windows 版本、退出码和已脱敏的错误信息，避免上传用户词库。
 
 ## 视觉展示 (Showcase)
 
@@ -25,106 +53,37 @@
 
 ---
 
-## 性能基准压测对比 (Benchmark)
+## 构建与回归测试
 
-我们在相同硬件环境下，对原生 Rust (Direct2D/DirectWrite) 与本 C++ (Qt6 + Fluent-Qt) 进行了 5 个维度的极限压力测试：
-
-| 测试维度 | Rust (Native Win32 + Direct2D) | C++ (Qt6 + Fluent-Qt) | 性能对比分析 |
-| :--- | :--- | :--- | :--- |
-| **平均击键响应 (Mean)** | 4.14 ms (4,140 µs) | **2.55 ms (2,549 µs)** | ⚡ **C++ 快 38.4%**（直接调用，方差更稳） |
-| **中位数击键延迟 (p50)** | 3.13 ms (3,130 µs) | **2.48 ms (2,475 µs)** | ⚡ **C++ 快 20.8%**（远低于人类可感知 10ms 阈值） |
-| **95 分位击键延迟 (p95)**| 10.13 ms (10,130 µs) | **3.59 ms (3,588 µs)** | ⚡ **C++ 延迟更平稳，几乎无毛刺波峰** |
-| **单帧渲染耗时 (p50)** | **0.24 ms** (237 µs) | 0.81 ms (808 µs) | Direct2D 纯硬件光栅化略胜，但**均小于 1ms** |
-| **理论极限渲染帧率** | 1,938 FPS | 1,150 FPS | 均已突破千帧，Qt6 仅占用 60Hz 帧预算的 5.2% |
-| **极限连续吞吐量** | 400 键/秒 (1200键/3.00s) | **446 键/秒 (1200键/2.69s)** | ⚡ **C++ 吞吐量领先 11.5%** |
-| **主题热切换耗时** | **0.17 ms** (Direct2D 换笔刷) | 5.27 ms (重刷 Fluent QSS 样式表) | 均在毫秒级无感切换 |
-| **物理内存占用 (Working Set)** | **72.19 MB** | 127.47 MB | Rust 无框架底噪更小；Qt6 约 127MB（远优于 Electron 动辄 300MB+） |
-| **专用提交内存 (Commit Total)** | 62.70 MB | **57.70 MB** | ⚡ **C++ 专用页文件提交更紧凑** |
-
----
-
-## 核心特性 (Features)
-
-1. **系统全局输入服务与无感上屏**：
-   - 采用低开销 Windows 底层键盘钩子（`WH_KEYBOARD_LL`），在中文模式下极速拦截拼音并喂给 Librime；
-   - 探测 `GetGUIThreadInfo` 与 UI Automation，光标在哪里，候选窗就精准跟随在文字下方；
-   - 选词时通过原生 Unicode `SendInput` 注入字符，穿透所有 Windows 11 应用（包括记事本、微信、Chrome、VS Code、Office 等）；
-   - 按 `Shift` 键无感切换中/英输入模式。
-
-2. **自适应 Windows 11 调色板 (`AccentPalette`)**：
-   - 彻底修复了原版获取暗红/猪肝红底色的缺陷；
-   - 深色模式下严格提取 Windows 11 `AccentLight2` (`#ED958A`) 高对比度亮色，浅色模式下提取深层对比色，通透温润且对比度达到 7.5:1。
-
-3. **双形态自适应候选矩阵**：
-   - **紧凑单行模式**：不干扰视线，占用屏幕面积最小；
-   - **4 行网格大矩阵**：点击展开按钮或按 `Tab` 键即可纵向延展为 20 词网格，支持鼠标点选与序号秒选（1~9, 0, a~j）。
-
-4. **独立 WinUI Gallery 标准设置中心**：
-   - 独立进程唤起，绝不阻塞打字渲染管线；
-   - 弹性滑动选择指示器（Fluid Elastic Indicator），五大分页模块对齐微软官方控件库规范。
-
-5. **免安装独立打包发行 (`dist/`)**：
-   - 前后端全量预装包内置 64 位 `rime.dll`、Rime 基础数据及全套雾凇拼音词库；
-   - 开箱即用，无需配置复杂的系统注册表或管理员提权。
-
----
-
-## 快速使用 (Quick Start)
-
-### 方式一：直接运行预编译打包发行包 (推荐)
-1. 在 [Releases](https://github.com/bpmstall/weasel-fluent/releases) 下载最新 `weasel-fluent-v1.0.0-windows-x64.zip`；
-2. 解压到任意目录（例如 `D:\weasel-fluent\`）；
-3. 双击运行 `install_and_run.bat`，即可一键停止旧版服务并唤起 Rime Fluent 服务；
-4. 任务栏右下角托盘区将出现输入法托盘图标，在任意软件中打字即可体验；
-5. 按 `Shift` 键切换中英，按 `Tab` 展开多候选大矩阵，右键托盘图标可进入“设置中心”。
-
-### 方式二：从源码编译构建
-
-本工程基于轻量高效的现代 C/C++ 构建工具 **[xmake](https://xmake.io)**：
+需要 Visual Studio C++ x64 工具链、Qt 6.8、xmake、Python 3 与一份干净的官方小狼毫 x64 安装。请在 Visual Studio Developer PowerShell 中运行，按实际安装位置调整 Qt 路径。
 
 ```powershell
-# 1. 克隆代码仓库
-git clone https://github.com/bpmstall/weasel-fluent.git
-cd weasel-fluent
-
-# 2. 编译 Release 版本
-xmake build
-
-# 3. 运行自动化全链路自检验证
-.\build\Release\weasel-fluent-cpp-qt.exe --verify
-
-# 4. 运行性能基准测试
-.\build\Release\weasel-fluent-cpp-qt.exe --benchmark
-
-# 5. 打包前后端完整发行包
-powershell -ExecutionPolicy Bypass -File .\scripts\package_dist.ps1
+$env:QTDIR = 'C:\Qt\6.8.2\msvc2022_64'
+$env:Path = "$env:QTDIR\bin;$env:Path"
+xmake f -a x64 -m release --qt="$env:QTDIR"
+xmake build -a
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\installer.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package_dist.ps1
+$zip = Get-Item .\dist\weasel-fluent-v1.1.0-windows-x64.zip
+python .\tests\release.py $zip.FullName
+$bundle = Join-Path $zip.DirectoryName 'verify'
+Expand-Archive -LiteralPath $zip.FullName -DestinationPath $bundle
+.\build\windows\x64\release\rime-integration.exe $bundle
+(Start-Process "$bundle\weasel-fluent-cpp-qt.exe" -ArgumentList '--verify' -Wait -PassThru).ExitCode
 ```
 
----
+打包脚本按需接受 `-BuildDir`、`-RimeRoot`、`-RuntimeDir`（Visual Studio x64 CRT 目录）和 `-OutputDir`。脚本以全新目录暂存文件，拒绝覆盖同名 ZIP。请用干净的共享资源打包，勿把个人配置放进共享数据目录。自动化测试使用临时 Rime 用户目录，安装流程测试使用模拟系统操作。实机验收还需检查 UAC、Win + 空格、实际输入、停止与卸载。
 
-## 命令行参数一览
+## 命令行
 
-| 参数 | 说明 | 示例 |
-| :--- | :--- | :--- |
-| `(无参数)` | 以系统后台输入法服务模式运行，驻留托盘并接管打字 | `.\weasel-fluent-cpp-qt.exe` |
-| `--settings` / `-s` | 独立打开 WinUI 风格设置中心 | `.\weasel-fluent-cpp-qt.exe --settings` |
-| `--demo` | 静态预览模式（固定呈现“你好”候选条供调试） | `.\weasel-fluent-cpp-qt.exe --demo` |
-| `--verify` | 运行内置 9 项单元与集成全链路测试套件 | `.\weasel-fluent-cpp-qt.exe --verify` |
-| `--benchmark` / `--perf` | 运行平均击键延迟、渲染吞吐与内存分析测试 | `.\weasel-fluent-cpp-qt.exe --benchmark` |
-| `--capture` | 自动捕捉高分辨率候选窗与设置中心全套实物截图 | `.\weasel-fluent-cpp-qt.exe --capture` |
-| `--theme <mode>` | 强制设置界面主题：`light`, `dark`, 或 `system` | `.\weasel-fluent-cpp-qt.exe --theme dark` |
+| 参数 | 功能 |
+| --- | --- |
+| 无参数 | 启动 TSF 服务，需要先注册组件 |
+| `--settings` / `--stop` | 打开运行中服务的设置窗口或请求退出 |
+| `--demo` / `--capture` | 使用模拟数据预览或截图 |
+| `--verify` / `--benchmark` | 运行自检或性能测试 |
+| `--hook` | 显式使用旧式全局键盘钩子，供兼容性调试 |
 
----
+## 开源组件
 
-## 开源致谢 (Acknowledgements)
-
-* **[RIME / 中州韵输入法引擎](https://rime.im/)**: 聪慧的跨平台输入法核心引擎。
-* **[rime-ice / 雾凇拼音](https://github.com/iDvel/rime-ice)**: 长期维护、词库纯净且质量极高的高质量中文拼音词库。
-* **[Fluent-Qt](https://github.com/CalvinHxx/Fluent-Qt)**: 优雅的 Qt 现代 Fluent 风格控件库。
-* **[xmake](https://xmake.io/)**: 现代化极速 C/C++ 构建工具。
-
----
-
-## 许可证 (License)
-
-本项目基于 [MIT License](LICENSE) 开源发布。
+项目代码按 [MIT](LICENSE) 许可。发行包包含 [librime](https://github.com/rime/librime)、[小狼毫共享数据](https://github.com/rime/weasel/tree/0.17.4)、[OpenCC](https://github.com/BYVoid/OpenCC)、[Fluent-Qt](https://github.com/CalvinHxx/Fluent-Qt) 和动态链接的 [Qt 6.8.2](https://download.qt.io/archive/qt/6.8/6.8.2/single/)。第三方许可见包内的 `licenses` 目录和许可文件。

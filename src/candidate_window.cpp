@@ -1598,27 +1598,18 @@ fluent::menus_toolbars::FluentMenu* CandidateWindow::createExtensionMenu() {
     subSchema->setIcon(createFluentMenuIcon(Typography::Icons::Document, iconColor));
     auto* grpSchema = new QActionGroup(subSchema);
     grpSchema->setExclusive(true);
-    const QString curSchema = cfg.schema();
-    struct SchemaOption { QString name; QString id; };
-    const QVector<SchemaOption> schemaOpts = {
-        {QStringLiteral("雾凇拼音 (全拼)"), QStringLiteral("rime_ice")},
-        {QStringLiteral("自然码双拼"), QStringLiteral("double_pinyin")},
-        {QStringLiteral("小鹤双拼"), QStringLiteral("double_pinyin_flypy")},
-        {QStringLiteral("朙月拼音"), QStringLiteral("luna_pinyin")}
-    };
-    for (const auto& s : schemaOpts) {
-        auto* actS = subSchema->addAction(s.name);
-        actS->setCheckable(true);
-        actS->setChecked(curSchema == s.id);
-        grpSchema->addAction(actS);
-        connect(actS, &QAction::triggered, this, [this, s]() {
-            AppConfig::instance().setSchema(s.id);
-            AppConfig::instance().save();
-            if (m_engine) {
-                m_engine->selectSchema(s.id);
-            }
-        });
+    if (m_engine) {
+        for (const auto& schema : m_engine->schemas()) {
+            auto* action = subSchema->addAction(schema.name);
+            action->setCheckable(true);
+            action->setChecked(m_engine->currentSchema() == schema.id);
+            grpSchema->addAction(action);
+            connect(action, &QAction::triggered, this, [this, id = schema.id]() {
+                if (!m_engine->selectSchema(id)) qWarning() << "Cannot select schema:" << id;
+            });
+        }
     }
+    subSchema->setEnabled(!grpSchema->actions().isEmpty());
     menu->addMenu(subSchema);
 
     menu->addSeparator();
@@ -1638,9 +1629,9 @@ fluent::menus_toolbars::FluentMenu* CandidateWindow::createExtensionMenu() {
     // 10. 打开用户词库与配置目录
     auto* actFolder = menu->addAction(QStringLiteral("打开用户词库与配置目录..."));
     actFolder->setIcon(createFluentMenuIcon(Typography::Icons::Folder, iconColor));
-    connect(actFolder, &QAction::triggered, this, []() {
-        QString userDir = QStringLiteral("C:/Users/zheng/AppData/Roaming/Rime");
-        QDesktopServices::openUrl(QUrl::fromLocalFile(userDir));
+    connect(actFolder, &QAction::triggered, this, [this]() {
+        if (m_engine && !m_engine->userDirectory().isEmpty())
+            QDesktopServices::openUrl(QUrl::fromLocalFile(m_engine->userDirectory()));
     });
 
     // 11. 机械键盘音效反馈

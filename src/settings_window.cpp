@@ -14,6 +14,7 @@
 #include <QParallelAnimationGroup>
 #include <QScrollBar>
 #include <QDir>
+#include <QSignalBlocker>
 #include <QDateTime>
 #include <QFileInfo>
 
@@ -635,7 +636,7 @@ void HeroPreviewCard::paintEvent(QPaintEvent* event) {
     QFont bf = p.font();
     bf.setPixelSize(10);
     p.setFont(bf);
-    p.drawText(badgeRect, Qt::AlignCenter, QStringLiteral("Windows 11 Mica 材质 · 雾凇拼音 (rime-ice) · 全拼"));
+    p.drawText(badgeRect, Qt::AlignCenter, QStringLiteral("Windows 11 Mica 材质 · 候选窗预览"));
 
     // ------------------------------------------------------------------------
     // Right: "选择要应用的主题" Quick Preset Tiles (Win11 Settings Style)
@@ -1414,11 +1415,9 @@ QWidget* SettingsWindow::createMaintenancePage() {
 
     layout->addWidget(createPageHeader(
         QStringLiteral("词库与维护"),
-        QStringLiteral("管理 Rime 引擎核心依赖、雾凇拼音词库与执行方案重新部署")));
+        QStringLiteral("管理 Rime 引擎、用户目录与已部署的输入方案")));
 
     layout->addWidget(createSectionHeader(QStringLiteral("Rime 引擎状态与方案")));
-
-    auto& cfg = AppConfig::instance();
 
     // 1. Engine Status
     auto* lblEngineStatus = new fluent::textfields::Label(
@@ -1436,16 +1435,15 @@ QWidget* SettingsWindow::createMaintenancePage() {
     // 2. User directory
     auto* btnOpenDict = new fluent::basicinput::Button(QStringLiteral("打开目录"));
     btnOpenDict->setFluentStyle(fluent::basicinput::Button::Standard);
-    connect(btnOpenDict, &fluent::basicinput::Button::clicked, this, []() {
-        QString path = QStringLiteral("C:/Users/zheng/AppData/Roaming/Rime");
-        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    const auto userDir = m_engine ? m_engine->userDirectory() : QString();
+    btnOpenDict->setEnabled(!userDir.isEmpty());
+    connect(btnOpenDict, &fluent::basicinput::Button::clicked, this, [userDir]() {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(userDir));
     });
 
     layout->addWidget(new SettingsCard(
-        Typography::Icons::Folder,
-        QStringLiteral("雾凇拼音用户词库"),
-        QStringLiteral("词库位于 C:/Users/zheng/AppData/Roaming/Rime (rime-ice)"),
-        btnOpenDict, QColor(16, 124, 65), container));
+        Typography::Icons::Folder, QStringLiteral("Rime 用户目录"),
+        QDir::toNativeSeparators(userDir), btnOpenDict, QColor(16, 124, 65), container));
 
     // 3. Deploy
     auto* deployBox = new QWidget();
@@ -1474,16 +1472,9 @@ QWidget* SettingsWindow::createMaintenancePage() {
     // 4. Active Schema Card
     m_comboSchema = new fluent::basicinput::ComboBox();
     m_comboSchema->setFixedWidth(240);
-    m_comboSchema->addItem(QStringLiteral("雾凇拼音全拼 (rime-ice) [默认]"));
-    m_comboSchema->addItem(QStringLiteral("雾凇双拼 · 自然码方案"));
-    m_comboSchema->addItem(QStringLiteral("雾凇双拼 · 小鹤双拼方案"));
-    m_comboSchema->addItem(QStringLiteral("朙月拼音 · 传统全拼 (luna-pinyin)"));
-
-    QString curSch = cfg.schema();
-    if (curSch == QStringLiteral("zrm")) m_comboSchema->setCurrentIndex(1);
-    else if (curSch == QStringLiteral("flypy")) m_comboSchema->setCurrentIndex(2);
-    else if (curSch == QStringLiteral("luna_pinyin")) m_comboSchema->setCurrentIndex(3);
-    else m_comboSchema->setCurrentIndex(0);
+    refreshSchemas();
+    if (m_engine)
+        connect(m_engine, &RimeEngine::schemaChanged, this, &SettingsWindow::refreshSchemas);
 
     connect(m_comboSchema, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &SettingsWindow::onSchemaChanged);
@@ -1491,7 +1482,7 @@ QWidget* SettingsWindow::createMaintenancePage() {
     layout->addWidget(new SettingsCard(
         Typography::Icons::Document,
         QStringLiteral("输入法方案 (Rime Schema)"),
-        QStringLiteral("选择当前生效的雾凇拼音或双拼输入方案，更改后将自动重新部署"),
+        QStringLiteral("选择已部署的输入方案，切换后立即生效"),
         m_comboSchema, QColor(0, 164, 239), container));
 
     // 5. Backup User Dict Card
@@ -1501,11 +1492,11 @@ QWidget* SettingsWindow::createMaintenancePage() {
     backupLayout->setContentsMargins(0, 0, 0, 0);
     backupLayout->setSpacing(12);
 
-    m_lblBackupStatus = new fluent::textfields::Label(QStringLiteral("未备份"));
+    m_lblBackupStatus = new fluent::textfields::Label(QStringLiteral("未同步"));
     m_lblBackupStatus->setFluentTypography(Typography::FontRole::Caption);
     m_lblBackupStatus->setTextColorRole(fluent::textfields::Label::TextColorRole::Secondary);
 
-    m_btnBackupDict = new fluent::basicinput::Button(QStringLiteral("立即备份词库"));
+    m_btnBackupDict = new fluent::basicinput::Button(QStringLiteral("同步词库"));
     m_btnBackupDict->setFluentStyle(fluent::basicinput::Button::Standard);
     connect(m_btnBackupDict, &fluent::basicinput::Button::clicked, this, &SettingsWindow::onBackupDictClicked);
 
@@ -1514,26 +1505,22 @@ QWidget* SettingsWindow::createMaintenancePage() {
 
     layout->addWidget(new SettingsCard(
         Typography::Icons::Save,
-        QStringLiteral("用户词库备份与归档"),
-        QStringLiteral("将个人自造词与字词使用频次快照归档至本地 Rime/backup 目录"),
+        QStringLiteral("同步用户词库"),
+        QStringLiteral("使用 Rime 的同步目录导出并合并用户词库"),
         backupBox, QColor(16, 124, 65), container));
 
     // 6. Weasel Install Directory
     auto* btnOpenInstallDir = new fluent::basicinput::Button(QStringLiteral("浏览安装路径"));
     btnOpenInstallDir->setFluentStyle(fluent::basicinput::Button::Standard);
-    connect(btnOpenInstallDir, &fluent::basicinput::Button::clicked, this, []() {
-        QString path = QStringLiteral("C:/Program Files/Rime/weasel-0.17.4");
-        if (!QFileInfo::exists(path)) {
-            path = QStringLiteral("C:/Program Files/Rime");
-        }
-        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    const auto sharedDir = m_engine ? m_engine->sharedDirectory() : QString();
+    btnOpenInstallDir->setEnabled(!sharedDir.isEmpty());
+    connect(btnOpenInstallDir, &fluent::basicinput::Button::clicked, this, [sharedDir]() {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(sharedDir));
     });
 
     layout->addWidget(new SettingsCard(
-        Typography::Icons::Storage,
-        QStringLiteral("小狼毫安装程序目录"),
-        QStringLiteral("查看位于 Program Files 的 Weasel 核心组件与系统字典资源"),
-        btnOpenInstallDir, QColor(0, 164, 239), container));
+        Typography::Icons::Storage, QStringLiteral("Rime 共享数据目录"),
+        QDir::toNativeSeparators(sharedDir), btnOpenInstallDir, QColor(0, 164, 239), container));
 
     layout->addStretch(1);
     scroll->setWidget(container);
@@ -1562,7 +1549,7 @@ QWidget* SettingsWindow::createAboutPage() {
     layout->addWidget(createSectionHeader(QStringLiteral("关于 Weasel Fluent")));
 
     // 1. Version Card
-    auto* lblVer = new fluent::textfields::Label(QStringLiteral("v1.0.0 (WinUI 3 / Fluent 2)"));
+    auto* lblVer = new fluent::textfields::Label(QStringLiteral("v1.1.0 (WinUI 3 / Fluent 2)"));
     lblVer->setFluentTypography(Typography::FontRole::Body);
     lblVer->setTextColorRole(fluent::textfields::Label::TextColorRole::Primary);
 
@@ -1587,13 +1574,13 @@ QWidget* SettingsWindow::createAboutPage() {
     auto* btnOpenLicense = new fluent::basicinput::Button(QStringLiteral("访问项目仓库"));
     btnOpenLicense->setFluentStyle(fluent::basicinput::Button::Standard);
     connect(btnOpenLicense, &fluent::basicinput::Button::clicked, this, []() {
-        QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/rime/weasel")));
+        QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/bpmstall/weasel-fluent")));
     });
 
     layout->addWidget(new SettingsCard(
         Typography::Icons::World,
         QStringLiteral("开源核心与第三方库"),
-        QStringLiteral("librime (GPLv3) · Qt 6.8.2 (LGPLv3) · Fluent-Qt (MIT) · 雾凇拼音 (CC-BY-SA)"),
+        QStringLiteral("librime · Qt 6.8.2 · Fluent-Qt · OpenCC"),
         btnOpenLicense, QColor(0, 164, 239), container));
 
     // 4. Export Config Card
@@ -1711,32 +1698,30 @@ void SettingsWindow::onCjkSpacingToggled(bool on) {
     AppConfig::instance().setCjkSpacing(on);
 }
 
+void SettingsWindow::refreshSchemas() {
+    if (!m_comboSchema) return;
+    const QSignalBlocker blocker(m_comboSchema);
+    m_comboSchema->clear();
+    if (m_engine) {
+        for (const auto& schema : m_engine->schemas())
+            m_comboSchema->addItem(schema.name, schema.id);
+        m_comboSchema->setCurrentIndex(m_comboSchema->findData(m_engine->currentSchema()));
+    }
+    m_comboSchema->setEnabled(m_comboSchema->count() > 0);
+}
+
 void SettingsWindow::onSchemaChanged(int index) {
-    QString s = QStringLiteral("rime_ice");
-    if (index == 1) s = QStringLiteral("zrm");
-    else if (index == 2) s = QStringLiteral("flypy");
-    else if (index == 3) s = QStringLiteral("luna_pinyin");
-    AppConfig::instance().setSchema(s);
-    if (m_heroPreview) m_heroPreview->refresh();
-    onDeployClicked();
+    if (index < 0 || !m_engine) return;
+    const auto id = m_comboSchema->itemData(index).toString();
+    if (!m_engine->selectSchema(id)) {
+        refreshSchemas();
+        m_lblDeployStatus->setText(QStringLiteral("切换方案失败"));
+    }
 }
 
 void SettingsWindow::onBackupDictClicked() {
-    QString rimeDir = QStringLiteral("C:/Users/zheng/AppData/Roaming/Rime");
-    QString backupDir = rimeDir + QStringLiteral("/backup/") + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_hhmmss"));
-    QDir().mkpath(backupDir);
-
-    QDir src(rimeDir);
-    QStringList files = src.entryList(QStringList() << QStringLiteral("*.userdb") << QStringLiteral("*.yaml"), QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
-    int copied = 0;
-    for (const QString& f : files) {
-        QFile::copy(src.filePath(f), backupDir + QStringLiteral("/") + f);
-        copied++;
-    }
-
-    if (m_lblBackupStatus) {
-        m_lblBackupStatus->setText(QStringLiteral("已备份至 backup 目录"));
-    }
+    const bool ok = m_engine && m_engine->syncUserData();
+    m_lblBackupStatus->setText(ok ? QStringLiteral("已同步") : QStringLiteral("同步失败"));
 }
 
 void SettingsWindow::onSearchFilterChanged(const QString& query) {
@@ -1783,10 +1768,8 @@ void SettingsWindow::onSearchFilterChanged(const QString& query) {
 
 void SettingsWindow::onDeployClicked() {
     m_lblDeployStatus->setText(QStringLiteral("部署中..."));
-    if (m_engine) {
-        m_engine->deploy();
-    }
-    m_lblDeployStatus->setText(QStringLiteral("部署完成"));
+    const bool ok = m_engine && m_engine->deploy();
+    m_lblDeployStatus->setText(ok ? QStringLiteral("部署完成") : QStringLiteral("部署失败"));
 }
 
 void SettingsWindow::onPresetApplied(int index) {
@@ -1886,13 +1869,7 @@ void SettingsWindow::syncControlsFromConfig() {
     if (m_switchCjkSpacing) {
         m_switchCjkSpacing->setIsOn(cfg.cjkSpacing());
     }
-    if (m_comboSchema) {
-        QString sch = cfg.schema();
-        if (sch == QStringLiteral("zrm")) m_comboSchema->setCurrentIndex(1);
-        else if (sch == QStringLiteral("flypy")) m_comboSchema->setCurrentIndex(2);
-        else if (sch == QStringLiteral("luna_pinyin")) m_comboSchema->setCurrentIndex(3);
-        else m_comboSchema->setCurrentIndex(0);
-    }
+    refreshSchemas();
 }
 
 void SettingsWindow::onResetDefaultsClicked() {
@@ -1911,7 +1888,6 @@ void SettingsWindow::onResetDefaultsClicked() {
     cfg.setShowPreedit(false);
     cfg.setSwitchKey(QStringLiteral("Shift"));
     cfg.setPageKeys(QStringLiteral("comma_period"));
-    cfg.setSchema(QStringLiteral("rime_ice"));
     cfg.setCjkSpacing(false);
 
     syncControlsFromConfig();

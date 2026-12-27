@@ -153,6 +153,7 @@ private:
     void setupTitleBar();
     void applyThemeAndBackdrop();
     void syncControlsFromConfig();
+    void refreshSchemas();
 
     QWidget* createNavigationPane();
     QWidget* createPersonalizationPage();

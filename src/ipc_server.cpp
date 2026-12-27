@@ -22,79 +22,51 @@ IpcServer::~IpcServer() {
 bool IpcServer::start() {
     if (m_running) return true;
 
-    m_hStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    // Bind synchronously. A worker thread alone does not mean a client can connect.
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;;GA;;;OW)(A;;GRGW;;;AC)S:(ML;;NW;;;LW)",
+            SDDL_REVISION_1, &descriptor, nullptr)) return false;
+    SECURITY_ATTRIBUTES sa{sizeof(sa), descriptor, FALSE};
+    m_pipe = CreateNamedPipeW(weaselPipeName(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        1, sizeof(IpcKeyResponse) * 2, sizeof(IpcKeyRequest) * 2, 200, &sa);
+    const DWORD error = GetLastError();
+    LocalFree(descriptor);
+    if (m_pipe == INVALID_HANDLE_VALUE) {
+        qCritical() << "CreateNamedPipe failed:" << error;
+        return false;
+    }
     m_running = true;
-
-    m_hThread = CreateThread(
-        nullptr,
-        0,
-        [](LPVOID param) -> DWORD {
-            auto* self = static_cast<IpcServer*>(param);
-            self->serverLoop();
-            return 0;
-        },
-        this,
-        0,
-        nullptr
-    );
-
-    return (m_hThread != nullptr);
+    m_hThread = CreateThread(nullptr, 0, [](LPVOID param) -> DWORD {
+        static_cast<IpcServer*>(param)->serverLoop();
+        return 0;
+    }, this, 0, nullptr);
+    if (!m_hThread) {
+        stop();
+        return false;
+    }
+    return true;
 }
 
 void IpcServer::stop() {
-    if (!m_running) return;
-    m_running = false;
-
-    if (m_hStopEvent) {
-        SetEvent(m_hStopEvent);
-    }
-
-    // Ping the pipe to unblock any pending ConnectNamedPipe
-    HANDLE hPing = CreateFileW(WEASEL_PIPE_NAME, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (hPing != INVALID_HANDLE_VALUE) {
-        CloseHandle(hPing);
-    }
-
+    if (!m_running.exchange(false)) return;
     if (m_hThread) {
-        WaitForSingleObject(m_hThread, 1000);
+        // A request may be blocked on pipe IO or waiting for a GUI callback.
+        while (WaitForSingleObject(m_hThread, 10) == WAIT_TIMEOUT) {
+            CancelSynchronousIo(m_hThread);
+            QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+        }
         CloseHandle(m_hThread);
         m_hThread = nullptr;
     }
-
-    if (m_hStopEvent) {
-        CloseHandle(m_hStopEvent);
-        m_hStopEvent = nullptr;
-    }
+    CloseHandle(m_pipe);
+    m_pipe = INVALID_HANDLE_VALUE;
 }
 
 void IpcServer::serverLoop() {
-    SECURITY_ATTRIBUTES sa = { sizeof(sa), nullptr, FALSE };
-    PSECURITY_DESCRIPTOR pSD = nullptr;
-    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            L"D:(A;;GRGW;;;WD)(A;;GRGW;;;AC)S:(ML;;NW;;;LW)",
-            SDDL_REVISION_1,
-            &pSD,
-            nullptr)) {
-        sa.lpSecurityDescriptor = pSD;
-    }
-
+    const HANDLE hPipe = m_pipe;
     while (m_running) {
-        HANDLE hPipe = CreateNamedPipeW(
-            WEASEL_PIPE_NAME,
-            PIPE_ACCESS_DUPLEX,
-            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
-            PIPE_UNLIMITED_INSTANCES,
-            sizeof(IpcKeyResponse) * 2,
-            sizeof(IpcKeyRequest) * 2,
-            200,
-            sa.lpSecurityDescriptor ? &sa : nullptr
-        );
-
-        if (hPipe == INVALID_HANDLE_VALUE) {
-            Sleep(50);
-            continue;
-        }
-
         BOOL connected = ConnectNamedPipe(hPipe, nullptr) ? TRUE : (GetLastError() == ERROR_PIPE_CONNECTED);
 
         if (connected && m_running) {
@@ -111,7 +83,7 @@ void IpcServer::serverLoop() {
                     QMetaObject::invokeMethod(this, [this]() {
                         if (m_candWin) m_candWin->hide();
                         if (m_engine) m_engine->clear();
-                    }, Qt::BlockingQueuedConnection);
+                    }, Qt::QueuedConnection);
                     resp.eaten = 1;
                 } else if (req.msgType == IPC_MSG_KEY) {
                     // Synchronously execute on Qt main/GUI thread
@@ -259,10 +231,5 @@ void IpcServer::serverLoop() {
 
         FlushFileBuffers(hPipe);
         DisconnectNamedPipe(hPipe);
-        CloseHandle(hPipe);
-    }
-
-    if (pSD) {
-        LocalFree(pSD);
     }
 }

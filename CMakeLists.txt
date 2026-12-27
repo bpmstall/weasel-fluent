@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(weasel-fluent-cpp-qt VERSION 1.0.0 LANGUAGES CXX C)
+project(weasel-fluent-cpp-qt VERSION 1.1.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,12 @@ add_subdirectory(3rdparty/Fluent-Qt)
 
 set(SOURCES
     src/main.cpp
+    src/rime_paths.cpp
+    src/weasel_session.cpp
+    src/extension_panel_window.cpp
+    src/input_hook.cpp
+    src/ipc_server.cpp
+    assets/emojis.qrc
     src/config.h
     src/config.cpp
     src/rime_engine.h
@@ -56,9 +62,18 @@ target_link_libraries(weasel-fluent-cpp-qt PRIVATE
 )
 
 if(WIN32)
+    add_library(weasel-fluent-tsf SHARED tsf/dllmain.cpp tsf/register.cpp
+        tsf/weasel_tsf.cpp tsf/ipc_client.cpp tsf/weasel_tsf.def)
+    target_link_libraries(weasel-fluent-tsf PRIVATE User32 Gdi32 Advapi32 Ole32 OleAut32 Dwmapi Uuid)
+    target_compile_definitions(weasel-fluent-tsf PRIVATE UNICODE _UNICODE WEASEL_TSF_EXPORTS)
+    if(MSVC)
+        set_property(TARGET weasel-fluent-tsf PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(weasel-fluent-tsf PRIVATE /utf-8)
+        target_compile_options(weasel-fluent-cpp-qt PRIVATE /utf-8)
+    endif()
     target_link_libraries(weasel-fluent-cpp-qt PRIVATE
         User32
         Gdi32
-        Dwmapi
+        Dwmapi Winmm Psapi Advapi32 Ole32 Uuid
     )
 endif()

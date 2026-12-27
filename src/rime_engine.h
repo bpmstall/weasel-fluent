@@ -5,6 +5,7 @@
 #include <QString>
 #include <QVector>
 #include <QLibrary>
+#include <cstddef>
 #include <cstdint>
 
 constexpr int RIME_KEY_BACKSPACE = 0xff08;
@@ -40,6 +41,11 @@ class RimeEngine : public QObject {
     Q_OBJECT
 
 public:
+    struct Schema {
+        QString id;
+        QString name;
+    };
+
     explicit RimeEngine(QObject* parent = nullptr);
     ~RimeEngine() override;
 
@@ -48,6 +54,13 @@ public:
                     const QString& userDir = QString());
 
     bool isLoaded() const { return m_isLoaded; }
+    bool isDemoMode() const { return m_demoMode; }
+    void setDemoMode(bool enabled);
+
+    QString userDirectory() const { return m_userDirectory; }
+    QString sharedDirectory() const { return m_sharedDirectory; }
+    QString errorString() const { return m_errorString; }
+    QVector<Schema> schemas() const { return m_schemas; }
 
     bool processKey(int keyCode, int mask = 0);
     bool processChar(QChar ch);
@@ -59,6 +72,7 @@ public:
     void commitDirectText(const QString& text);
 
     bool deploy();
+    bool syncUserData();
 
     bool isAsciiMode() const { return m_asciiMode; }
     void setAsciiMode(bool ascii);
@@ -76,9 +90,18 @@ signals:
     void stateChanged(const RimeUiState& state);
     void committed(const QString& text);
     void modeChanged(bool isAsciiMode);
+    void schemaChanged();
 
 private:
+    using MaintenanceTask = int (*)();
+    bool runMaintenance(MaintenanceTask task);
     bool initRimeApi();
+    void resetApi();
+    void shutdown(bool clearError);
+    bool refreshSchemas(bool emitIfChanged);
+    QString readCurrentSchema() const;
+    void syncCurrentSchema();
+    void syncOptions(bool emitIfChanged);
     void updateState();
 
     // Rime C API structures
@@ -140,8 +163,20 @@ private:
         RimeCandidate candidate;
     };
 
+    struct RimeSchemaListItem {
+        char* schema_id;
+        char* name;
+        void* reserved;
+    };
+
+    struct RimeSchemaList {
+        std::size_t size;
+        RimeSchemaListItem* list;
+    };
+
     using FnRimeSetup = void (*)(RimeTraits*);
     using FnRimeInitialize = void (*)(RimeTraits*);
+    using FnRimeFinalize = void (*)();
     using FnRimeStartMaintenance = int (*)(int);
     using FnRimeJoinMaintenanceThread = void (*)();
     using FnRimeCreateSession = uintptr_t (*)();
@@ -151,21 +186,28 @@ private:
     using FnRimeFreeContext = int (*)(RimeContext*);
     using FnRimeGetCommit = int (*)(uintptr_t, RimeCommit*);
     using FnRimeFreeCommit = int (*)(RimeCommit*);
-    using FnRimeSelectCandidate = int (*)(uintptr_t, size_t);
+    using FnRimeSelectCandidate = int (*)(uintptr_t, std::size_t);
     using FnRimeCandidateListBegin = int (*)(uintptr_t, RimeCandidateListIterator*);
     using FnRimeCandidateListNext = int (*)(RimeCandidateListIterator*);
     using FnRimeCandidateListEnd = void (*)(RimeCandidateListIterator*);
+    using FnRimeClearComposition = void (*)(uintptr_t);
     using FnRimeDeployWorkspace = int (*)();
     using FnRimeGetOption = int (*)(uintptr_t, const char*);
     using FnRimeSetOption = void (*)(uintptr_t, const char*, int);
+    using FnRimeGetSchemaList = int (*)(RimeSchemaList*);
+    using FnRimeFreeSchemaList = void (*)(RimeSchemaList*);
+    using FnRimeGetCurrentSchema = int (*)(uintptr_t, char*, std::size_t);
     using FnRimeSelectSchema = int (*)(uintptr_t, const char*);
 
     QLibrary m_lib;
     bool m_isLoaded = false;
+    bool m_rimeInitialized = false;
+    bool m_demoMode = false;
     uintptr_t m_sessionId = 0;
 
     FnRimeSetup m_fnSetup = nullptr;
     FnRimeInitialize m_fnInitialize = nullptr;
+    FnRimeFinalize m_fnFinalize = nullptr;
     FnRimeStartMaintenance m_fnStartMaintenance = nullptr;
     FnRimeJoinMaintenanceThread m_fnJoinMaintenanceThread = nullptr;
     FnRimeCreateSession m_fnCreateSession = nullptr;
@@ -179,20 +221,28 @@ private:
     FnRimeCandidateListBegin m_fnCandidateListBegin = nullptr;
     FnRimeCandidateListNext m_fnCandidateListNext = nullptr;
     FnRimeCandidateListEnd m_fnCandidateListEnd = nullptr;
+    FnRimeClearComposition m_fnClearComposition = nullptr;
     FnRimeDeployWorkspace m_fnDeployWorkspace = nullptr;
     FnRimeGetOption m_fnGetOption = nullptr;
     FnRimeSetOption m_fnSetOption = nullptr;
+    FnRimeGetSchemaList m_fnGetSchemaList = nullptr;
+    FnRimeFreeSchemaList m_fnFreeSchemaList = nullptr;
+    FnRimeGetCurrentSchema m_fnGetCurrentSchema = nullptr;
     FnRimeSelectSchema m_fnSelectSchema = nullptr;
 
     QByteArray m_sharedDirBytes;
     QByteArray m_userDirBytes;
     QByteArray m_appNameBytes;
+    QString m_sharedDirectory;
+    QString m_userDirectory;
+    QString m_errorString;
+    QVector<Schema> m_schemas;
 
-    // Simulation / Standalone state
+    // Runtime & explicit demo state
     bool m_asciiMode = false;
     bool m_fullShape = false;
     bool m_simplified = true;
-    QString m_currentSchema = QStringLiteral("rime_ice");
+    QString m_currentSchema;
     QString m_simInput;
     int m_simHighlight = 0;
 };

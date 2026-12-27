@@ -59,8 +59,7 @@ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv) {
     if (!ppv) return E_POINTER;
     *ppv = nullptr;
 
-    if (IsEqualCLSID(rclsid, CLSID_WeaselFluentTextService) ||
-        IsEqualCLSID(rclsid, CLSID_WeaselOriginalTextService)) {
+    if (IsEqualCLSID(rclsid, CLSID_WeaselFluentTextService)) {
         CClassFactory* pFactory = new CClassFactory();
         HRESULT hr = pFactory->QueryInterface(riid, ppv);
         pFactory->Release();

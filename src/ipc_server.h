@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <atomic>
 #include <QThread>
 #include <QString>
 #include <QPoint>
@@ -29,9 +30,9 @@ private:
     RimeEngine* m_engine{nullptr};
     CandidateWindow* m_candWin{nullptr};
 
-    HANDLE m_hStopEvent{nullptr};
+    HANDLE m_pipe{INVALID_HANDLE_VALUE};
     HANDLE m_hThread{nullptr};
-    bool m_running{false};
+    std::atomic_bool m_running{false};
 
     QString m_lastCommit;
 };

@@ -13,11 +13,4 @@ public:
 private:
     IpcClient() = default;
     ~IpcClient() = default;
-
-    HANDLE getPipeHandle();
-    void closePipe();
-    void tryLaunchServer();
-
-    HANDLE m_hPipe{INVALID_HANDLE_VALUE};
-    DWORD m_lastLaunchTick{0};
 };

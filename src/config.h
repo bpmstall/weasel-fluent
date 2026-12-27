@@ -24,7 +24,6 @@ class AppConfig : public QObject {
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY configChanged)
     Q_PROPERTY(QString switchKey READ switchKey WRITE setSwitchKey NOTIFY configChanged)
     Q_PROPERTY(QString pageKeys READ pageKeys WRITE setPageKeys NOTIFY configChanged)
-    Q_PROPERTY(QString schema READ schema WRITE setSchema NOTIFY configChanged)
     Q_PROPERTY(bool cjkSpacing READ cjkSpacing WRITE setCjkSpacing NOTIFY configChanged)
 
 public:
@@ -75,9 +74,6 @@ public:
     QString pageKeys() const { return m_pageKeys; }
     void setPageKeys(const QString& v);
 
-    QString schema() const { return m_schema; }
-    void setSchema(const QString& v);
-
     bool cjkSpacing() const { return m_cjkSpacing; }
     void setCjkSpacing(bool v);
 
@@ -114,7 +110,6 @@ private:
     QString m_fontFamily = QStringLiteral("Microsoft YaHei UI");
     QString m_switchKey = QStringLiteral("Shift");
     QString m_pageKeys = QStringLiteral("comma_period");
-    QString m_schema = QStringLiteral("rime_ice");
     bool m_cjkSpacing = false;
 
     mutable QString m_customPath;

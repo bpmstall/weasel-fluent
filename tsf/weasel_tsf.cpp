@@ -179,7 +179,10 @@ STDMETHODIMP CWeaselFluentTextService::ActivateEx(ITfThreadMgr* ptim, TfClientId
     }
     m_tid = tid;
 
-    initKeySinks();
+    if (!initKeySinks()) {
+        Deactivate();
+        return E_FAIL;
+    }
     setCompartmentOpen(!m_isAsciiMode);
 
     HWND fg = GetForegroundWindow();
@@ -230,11 +233,11 @@ bool CWeaselFluentTextService::initKeySinks() {
     // 2. Key Event Sink
     ITfKeystrokeMgr* pKeyMgr = nullptr;
     if (SUCCEEDED(m_pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, reinterpret_cast<void**>(&pKeyMgr))) && pKeyMgr) {
-        pKeyMgr->AdviseKeyEventSink(m_tid, static_cast<ITfKeyEventSink*>(this), TRUE);
+        HRESULT hr = pKeyMgr->AdviseKeyEventSink(m_tid, static_cast<ITfKeyEventSink*>(this), TRUE);
         pKeyMgr->Release();
+        return SUCCEEDED(hr);
     }
-
-    return true;
+    return false;
 }
 
 void CWeaselFluentTextService::uninitKeySinks() {
@@ -417,7 +420,8 @@ STDMETHODIMP CWeaselFluentTextService::OnKeyDown(ITfContext* pic, WPARAM wParam,
 
 STDMETHODIMP CWeaselFluentTextService::OnTestKeyUp(ITfContext* pic, WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
     if (!pfEaten) return E_POINTER;
-    *pfEaten = m_isComposing ? TRUE : FALSE;
+    const bool shift = wParam == VK_SHIFT || wParam == VK_LSHIFT || wParam == VK_RSHIFT;
+    *pfEaten = (shift || m_isComposing) ? TRUE : FALSE;
     return S_OK;
 }
 

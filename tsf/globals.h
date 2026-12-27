@@ -13,18 +13,17 @@ static const GUID CLSID_WeaselFluentTextService =
 static const GUID GUID_WeaselFluentProfile = 
     { 0xe8934a01, 0xc349, 0x4f8a, { 0x85, 0x12, 0x14, 0xae, 0x02, 0x93, 0xbd, 0x01 } };
 
-// Original Weasel CLSID: {A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}
-static const GUID CLSID_WeaselOriginalTextService = 
-    { 0xa3f4cded, 0xb1e9, 0x41ee, { 0x9c, 0xa6, 0x7b, 0x4d, 0x0d, 0xe6, 0xcb, 0x0a } };
-
-// Original Weasel Profile GUID: {3D02CAB6-2B8E-4781-BA20-1C9267529467}
-static const GUID GUID_WeaselOriginalProfile = 
-    { 0x3d02cab6, 0x2b8e, 0x4781, { 0xba, 0x20, 0x1c, 0x92, 0x67, 0x52, 0x94, 0x67 } };
-
 #define TEXTSERVICE_DESC L"小狼毫 (Fluent)"
 #define TEXTSERVICE_LANGID 0x0804 // Chinese (Simplified, PRC)
 
-#define WEASEL_PIPE_NAME L"\\\\.\\pipe\\WeaselFluentNamedPipe"
+inline const wchar_t* weaselPipeName() {
+    static const std::wstring name = [] {
+        DWORD session = 0;
+        ProcessIdToSessionId(GetCurrentProcessId(), &session);
+        return L"\\\\.\\pipe\\WeaselFluent.v2." + std::to_wstring(session);
+    }();
+    return name.c_str();
+}
 
 #pragma pack(push, 1)
 enum IpcMsgType : uint32_t {
