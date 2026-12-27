@@ -22,6 +22,24 @@ function Invoke-Checked([string]$Executable, [string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$Executable failed with exit code $LASTEXITCODE" }
 }
 
+# GUI executables invoked directly from PowerShell may return before the
+# process exits. Always wait, capture both streams, and check the real exit.
+function Invoke-Verification([string]$Executable, [string]$ArgumentLine, [string]$WorkingDirectory) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($Executable)
+    $stdout = Join-Path $work "$name.stdout.log"
+    $stderr = Join-Path $work "$name.stderr.log"
+    $started = Get-Date
+    $process = Start-Process -FilePath $Executable -ArgumentList $ArgumentLine -WorkingDirectory $WorkingDirectory -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    Get-Content -LiteralPath $stdout,$stderr -Encoding UTF8
+    if ($process.ExitCode -ne 0) {
+        # Report relevant Windows application-crash diagnostics when available.
+        $events = @(Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001; StartTime=$started} -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -like "*$name.exe*" } | Select-Object -First 2)
+        foreach ($event in $events) { Write-Warning $event.Message }
+        throw "$Executable failed with exit code $($process.ExitCode)"
+    }
+}
+
 function Get-VerifiedAsset([string]$Url, [string]$Sha256, [string]$FileName) {
     $file = Join-Path $work $FileName
     Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $file
@@ -111,14 +129,23 @@ try {
     Invoke-Checked 'python.exe' @('tests\release.py', $archive)
     $bundle = Join-Path $work 'verification'
     Expand-Archive -LiteralPath $archive -DestinationPath $bundle
-    $env:PATH = "$bundle;$originalPath"
-    Push-Location $bundle
-    try {
-        Invoke-Checked (Join-Path $buildDir 'rime-integration.exe') @($bundle)
-        Invoke-Checked (Join-Path $bundle 'weasel-fluent-cpp-qt.exe') @('--verify')
-    } finally {
-        Pop-Location
+    # Run the integration executable beside the packaged DLLs, not from the
+    # development build directory. Keep this test-only executable out of the ZIP.
+    $integration = Join-Path $bundle 'rime-integration.exe'
+    Copy-Item -LiteralPath (Join-Path $buildDir 'rime-integration.exe') -Destination $integration
+
+    # Only deployed DLLs and system DLLs are available to these test processes.
+    $env:PATH = "$bundle;$env:SystemRoot\System32;$env:SystemRoot"
+    $env:QT_FORCE_STDERR_LOGGING = '1'
+    $env:TEMP = Join-Path $work 'test-temp'
+    $env:TMP = $env:TEMP
+    $env:APPDATA = Join-Path $work 'test-roaming'
+    $env:LOCALAPPDATA = Join-Path $work 'test-local'
+    foreach ($dir in $env:TEMP,$env:APPDATA,$env:LOCALAPPDATA) {
+        [IO.Directory]::CreateDirectory($dir) | Out-Null
     }
+    Invoke-Verification $integration ('"{0}"' -f $bundle) $bundle
+    Invoke-Verification (Join-Path $bundle 'weasel-fluent-cpp-qt.exe') '--verify' $bundle
 } finally {
     $env:PATH = $originalPath
     Pop-Location
