@@ -58,6 +58,7 @@ target("weasel-fluent-cpp-qt")
         add_cxflags("/utf-8", "/FS", "/MP", {tools = {"cl", "clang_cl"}})
         add_ldflags("/SUBSYSTEM:CONSOLE", {force = true})
         add_syslinks("User32", "Gdi32", "Dwmapi", "Winmm", "Psapi", "Advapi32", "Ole32", "Uuid")
+        add_files("src/utf8.manifest")
     end
 
     add_includedirs("src")
@@ -103,3 +104,6 @@ target("rime-integration")
     add_cxflags("/utf-8", "/FS", {tools = {"cl", "clang_cl"}})
     add_includedirs("src")
     add_files("tests/rime_integration.cpp", "src/rime_engine.cpp", "src/rime_engine.h", "src/rime_paths.cpp")
+    if is_plat("windows") then
+        add_files("src/utf8.manifest")
+    end

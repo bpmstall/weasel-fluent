@@ -62,6 +62,79 @@ function Test-X64Pe([string]$Path) {
     }
 }
 
+function Test-Utf8Manifest([string]$Path) {
+    $mt = (Get-Command mt.exe -ErrorAction Stop).Source
+    $name = [IO.Path]::GetFileName($Path)
+    $outFile = Join-Path $work "$name.manifest.xml"
+    Invoke-Checked $mt @('-nologo', "-inputresource:$Path;#1", "-out:$outFile")
+    if (!(Test-Path -LiteralPath $outFile -PathType Leaf)) {
+        throw "mt.exe did not extract an embedded manifest from $name."
+    }
+    [xml]$doc = Get-Content -LiteralPath $outFile -Raw -Encoding UTF8
+    $ns = [Xml.XmlNamespaceManager]::new($doc.NameTable)
+    $ns.AddNamespace('asm1', 'urn:schemas-microsoft-com:asm.v1')
+    $ns.AddNamespace('asm3', 'urn:schemas-microsoft-com:asm.v3')
+    $ns.AddNamespace('ws2019', 'http://schemas.microsoft.com/SMI/2019/WindowsSettings')
+    $codePages = @($doc.SelectNodes('/asm1:assembly/asm3:application/asm3:windowsSettings/ws2019:activeCodePage', $ns))
+    if ($codePages.Count -ne 1 -or $codePages[0].InnerText.Trim() -cne 'UTF-8') {
+        throw "$name must embed exactly one activeCodePage=UTF-8 setting."
+    }
+    $execLevels = @($doc.SelectNodes('/asm1:assembly/asm3:trustInfo/asm3:security/asm3:requestedPrivileges/asm3:requestedExecutionLevel', $ns))
+    if ($execLevels.Count -ne 1 -or
+        $execLevels[0].GetAttribute('level') -cne 'asInvoker' -or
+        $execLevels[0].GetAttribute('uiAccess') -cne 'false') {
+        throw "$name must preserve requestedExecutionLevel level='asInvoker' uiAccess='false'."
+    }
+    Write-Host "PASS: $name embeds activeCodePage=UTF-8 and asInvoker/uiAccess=false"
+}
+
+function Test-NoActiveCodePageManifest([string]$Path) {
+    if (!('WeaselManifestProbe' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class WeaselManifestProbe {
+    const uint LOAD_LIBRARY_AS_DATAFILE = 0x00000002;
+    const uint LOAD_LIBRARY_AS_IMAGE_RESOURCE = 0x00000020;
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool FreeLibrary(IntPtr module);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr FindResourceW(IntPtr module, IntPtr name, IntPtr type);
+    public static int[] FindManifestIds(string path) {
+        IntPtr module = LoadLibraryExW(path, IntPtr.Zero, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+        if (module == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try {
+            var found = new System.Collections.Generic.List<int>();
+            foreach (int id in new[] { 1, 2, 3 }) {
+                if (FindResourceW(module, new IntPtr(id), new IntPtr(24)) != IntPtr.Zero) found.Add(id);
+            }
+            return found.ToArray();
+        } finally {
+            FreeLibrary(module);
+        }
+    }
+}
+'@
+    }
+    $mt = (Get-Command mt.exe -ErrorAction Stop).Source
+    $name = [IO.Path]::GetFileName($Path)
+    foreach ($resourceId in [WeaselManifestProbe]::FindManifestIds($Path)) {
+        if ($resourceId -eq 1) {
+            throw "$name must not embed a process manifest (#1)."
+        }
+        $outFile = Join-Path $work "$name.$resourceId.manifest.xml"
+        Invoke-Checked $mt @('-nologo', "-inputresource:$Path;#$resourceId", "-out:$outFile")
+        [xml]$doc = Get-Content -LiteralPath $outFile -Raw -Encoding UTF8
+        $nodes = @($doc.SelectNodes("//*[local-name()='activeCodePage']"))
+        if ($nodes.Count -gt 0) {
+            throw "$name must not declare activeCodePage in its embedded manifest (#$resourceId)."
+        }
+    }
+    Write-Host "PASS: $name does not embed activeCodePage or a process manifest"
+}
+
 # xmake v3.0.1 from its official release, portable ZIP.
 $xmakeZip = Get-VerifiedAsset -Url 'https://github.com/xmake-io/xmake/releases/download/v3.0.1/xmake-v3.0.1.win64.zip' -Sha256 'd0e407d90d8095fb478fbed1987280f273efcb3a7027021238b1241926a5996e' -FileName 'xmake.zip'
 $xmakeRoot = Join-Path $work 'xmake'
@@ -133,6 +206,9 @@ try {
     # development build directory. Keep this test-only executable out of the ZIP.
     $integration = Join-Path $bundle 'rime-integration.exe'
     Copy-Item -LiteralPath (Join-Path $buildDir 'rime-integration.exe') -Destination $integration
+    Test-Utf8Manifest (Join-Path $bundle 'weasel-fluent-cpp-qt.exe')
+    Test-Utf8Manifest $integration
+    Test-NoActiveCodePageManifest (Join-Path $bundle 'weasel-fluent-tsf.dll')
 
     # Only deployed DLLs and system DLLs are available to these test processes.
     $env:PATH = "$bundle;$env:SystemRoot\System32;$env:SystemRoot"

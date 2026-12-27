@@ -5,6 +5,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <windows.h>
 #include "test_profile.h"
 
 // Runs against the packaged librime in a fresh profile. Never use the host user database.
@@ -23,6 +24,13 @@ int main(int argc, char** argv) {
 #define CHECK(condition) do { if (!(condition)) { \
     qCritical() << "FAIL line" << __LINE__ << #condition << engine.errorString(); return 1; \
 } } while (false)
+    const UINT acp = GetACP();
+    if (acp != CP_UTF8) {
+        qCritical() << "FAIL line" << __LINE__ << "GetACP() == CP_UTF8"
+                    << "ACP=" << acp << "OEMCP=" << GetOEMCP();
+        return 1;
+    }
+    qInfo() << "PASS: process code page UTF-8 ACP=" << acp << "OEMCP=" << GetOEMCP();
     CHECK(fixture.isValid() && QDir().mkpath(user));
     CHECK(RimePaths::userDirectory({}, {}, "D:\\Other User\\Roaming") == "D:/Other User/Roaming/Rime");
     CHECK(RimePaths::userDirectory({}, user, "D:/Default") == user);

@@ -70,6 +70,7 @@ if(WIN32)
         set_property(TARGET weasel-fluent-tsf PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
         target_compile_options(weasel-fluent-tsf PRIVATE /utf-8)
         target_compile_options(weasel-fluent-cpp-qt PRIVATE /utf-8)
+        target_sources(weasel-fluent-cpp-qt PRIVATE src/utf8.manifest)
     endif()
     target_link_libraries(weasel-fluent-cpp-qt PRIVATE
         User32
