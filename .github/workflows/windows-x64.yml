@@ -1,0 +1,104 @@
+name: Windows x64 CI and release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'ci/**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-x64-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    name: Build, package and regressions (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release tag
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = [regex]::Match((Get-Content xmake.lua -Raw), 'set_version\("([0-9]+\.[0-9]+\.[0-9]+)"\)').Groups[1].Value
+          if (!$version -or $env:GITHUB_REF_NAME -cne "v$version") {
+              throw "Tag must be vX.Y.Z and exactly match xmake.lua set_version (v$version)."
+          }
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'Release tag must point to a commit on main.' }
+
+      - name: Set up Python x64
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+
+      - name: Build and verify release ZIP
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -no_logo -arch=x64 -host_arch=x64 || exit /b 1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\ci_windows.ps1 -OutputDir "%GITHUB_WORKSPACE%\dist"
+          if errorlevel 1 exit /b 1
+
+      - name: Upload verified ZIP and SHA256
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-x64
+          path: |
+            dist/weasel-fluent-v*-windows-x64.zip
+            dist/weasel-fluent-v*-windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          overwrite: true
+
+  release:
+    name: Publish versioned Windows x64 release
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'bpmstall/weasel-fluent'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download tested bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-x64
+          path: release-assets
+
+      - name: Publish exactly the tested assets
+        shell: bash
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          zip="weasel-fluent-$GITHUB_REF_NAME-windows-x64.zip"
+          checksum="$zip.sha256"
+          test -s "$zip"
+          test -s "$checksum"
+          sed 's/\r$//' "$checksum" | sha256sum --check --strict
+          # Never overwrite an existing release or its assets on reruns.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; refusing to overwrite it." >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" "$zip" "$checksum" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Weasel Fluent $GITHUB_REF_NAME" --generate-notes
